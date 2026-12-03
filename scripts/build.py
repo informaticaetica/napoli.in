@@ -1,5 +1,6 @@
 from datetime import datetime
 from html import escape
+import json
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import posixpath
@@ -8,6 +9,7 @@ from content import HOSTS, OFFERS, ZONES, ZONE_PHOTOS
 
 SITE = Path(__file__).resolve().parents[1] / 'docs'
 TODAY = datetime.now(ZoneInfo('Europe/Rome')).date().isoformat()
+BNB = json.loads(Path(__file__).with_name('bnb.json').read_text(encoding='utf-8'))
 PHOTO = 'https://commons.wikimedia.org/wiki/File:Panorama_di_Napoli,_1960s.jpg'
 
 
@@ -36,6 +38,7 @@ def build(lang):
         full_title = f'{title} | Napoli Incoming'
         nav = (
             f'<a href="{home}#zone">{tr("Dove dormire", "Where to stay")}</a>'
+            + link(path, 'bnb/', 'B&amp;B')
             + link(path, 'offerte/', tr('Offerte', 'Offers'))
             + link(path, 'per-gli-host/', tr('Per gli host', 'For hosts'))
         )
@@ -80,6 +83,102 @@ def build(lang):
     def card(label, title, description, action):
         return f"""<article class="card"><div class="card-body"><p class="eyebrow">{label}</p>
 <h3>{title}</h3><p>{description}</p>{action}</div></article>"""
+
+    areas = {
+        'centro': ('Centro', 'City centre'),
+        'Centro Antico': ('Centro antico', 'Old Town'),
+        'Stazione Centrale': ('Stazione Centrale', 'Central Station'),
+        'Centro Direzionale': ('Centro Direzionale', 'Business District'),
+        'Piazza Plebiscito': ('Piazza del Plebiscito', 'Piazza del Plebiscito'),
+        'Porto': ('Porto', 'Harbour'),
+        'semicentro': ('Semicentro', 'Near the city centre'),
+        'periferia': ('Periferia', 'Outlying districts'),
+    }
+
+    def area_name(place):
+        area = place['area']
+        return tr(*areas.get(area, (area, area))) if area else tr('Napoli', 'Naples')
+
+    def review_summary(place):
+        score = tr(f"{place['rating']:.1f}".replace('.', ','), f"{place['rating']:.1f}")
+        return f"{score}/10 · {place['reviews']} {tr('recensioni', 'reviews')}"
+
+    directory = 'bnb/'
+    directory_title = tr('Bed & breakfast a Napoli', 'Bed & breakfasts in Naples')
+    directory_desc = tr(
+        '100 B&B nel comune di Napoli selezionati per valutazione e numero di recensioni.',
+        '100 B&Bs in the city of Naples selected by rating and number of reviews.',
+    )
+    verified_date = datetime.fromisoformat(BNB['checked'])
+    date_label = tr(verified_date.strftime('%d/%m/%Y'), verified_date.strftime('%d %B %Y').lstrip('0'))
+    dated = f'<time datetime="{BNB["checked"]}">{date_label}</time>'
+    grouped = {}
+    for place in BNB['listings']:
+        grouped.setdefault(area_name(place), []).append(place)
+    group_links = []
+    sections = []
+    for group_index, (area, places) in enumerate(sorted(grouped.items()), 1):
+        anchor = f'area-{group_index}'
+        group_links.append(f'<a href="#{anchor}">{escape(area)} ({len(places)})</a>')
+        cards = ''.join(
+            card(escape(area), escape(place['name']), review_summary(place),
+                 link(directory, f'bnb/{place["slug"]}/', tr('Apri la scheda →', 'View listing →')))
+            for place in places
+        )
+        sections.append(f'<section class="wrap section" id="{anchor}"><h2>{escape(area)}</h2><div class="grid bnb-grid">{cards}</div></section>')
+
+    method = tr(
+        'Partiamo da 8,5 su 10 e almeno 5 recensioni. Tra le strutture idonee scegliamo le 100 con più recensioni. In ogni zona le valutazioni con pochi giudizi pesano meno nell’ordine delle schede.',
+        'We start at 8.5 out of 10 and at least 5 reviews. We select the 100 eligible listings with the most reviews. Within each area, ratings based on fewer reviews carry less weight in the display order.',
+    )
+    source_intro = tr('Dati da Bed-and-Breakfast.it rilevati il', 'Data from Bed-and-Breakfast.it as of')
+    write(directory, directory_title, directory_desc,
+          header(directory, 'B&amp;B', escape(directory_title), escape(directory_desc)) + f"""
+<section class="wrap section"><h2>{tr('Scegli una zona', 'Choose an area')}</h2>
+<p class="intro">{method} {source_intro} {dated}.</p>
+<nav class="area-links" aria-label="{tr('Zone', 'Areas')}">{''.join(group_links)}</nav></section>
+{''.join(sections)}""")
+
+    for place in BNB['listings']:
+        path = f'bnb/{place["slug"]}/'
+        area = escape(area_name(place))
+        street = escape(place['street'])
+        address = f'{street}, ' if street else ''
+        address += f'{escape(place["postal_code"])} Napoli'.strip()
+        light_sample = ''
+        if place['reviews'] < 20:
+            light_sample = tr(
+                'Il campione è ridotto. Leggi i giudizi più recenti prima di scegliere.',
+                'The sample is small. Read the most recent reviews before choosing.',
+            )
+            light_sample = f'<p class="notice">{light_sample}</p>'
+        booking_check = tr(
+            'Controlla sulla fonte le recensioni recenti e confronta il totale per le tue date, inclusi eventuali costi extra. Chiedi alla struttura conferma di colazione, accessibilità e orari di arrivo.',
+            'Read recent reviews at the source and compare the total for your dates, including any extra fees. Ask the property to confirm breakfast, accessibility and arrival times.',
+        )
+        website = place.get('website')
+        website_html = tr(
+            'Sito della struttura da verificare.',
+            'Property website still to be verified.',
+        )
+        if website:
+            label = tr('Sito ufficiale', 'Official website')
+            if place['website_kind'] == 'property_page':
+                label = tr('Pagina della struttura su Beb.it', 'Property page on Beb.it')
+            website_html = f'<a href="{escape(website, quote=True)}">{label}</a>'
+        source = escape(place['url'], quote=True)
+        summary = tr(f'Bed & breakfast a Napoli · {area_name(place)}', f'Bed & breakfast in Naples · {area_name(place)}')
+        write(path, place['name'], summary, header(
+            path, link(path, directory, tr('B&amp;B a Napoli', 'B&amp;Bs in Naples')), escape(place['name']), escape(summary)
+        ) + f"""
+<section class="wrap section profile">
+<div class="panel"><h2>{tr('Recensioni degli ospiti', 'Guest reviews')}</h2>
+<p class="bnb-score">{review_summary(place)}</p><p>{source_intro} {dated}.</p>
+{light_sample}
+<p><a href="{source}" class="button">{tr('Leggi la scheda e le recensioni alla fonte', 'Read the original listing and reviews')}</a></p></div>
+<div class="panel"><h2>{tr('Posizione', 'Location')}</h2><p>{area} · {address}</p><p>{website_html}</p>
+<h3 class="booking-check">{tr('Prima di prenotare', 'Before booking')}</h3><p>{booking_check}</p></div>
+</section>""")
 
     def category(zone):
         return tr('Napoli', 'Naples') if zone[0] == 'Napoli' else tr('Dintorni', 'Nearby')
